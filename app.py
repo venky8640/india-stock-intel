@@ -1,345 +1,274 @@
 from __future__ import annotations
 
-import os
-import sys
+import html
+from urllib.parse import quote_plus
+
+import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
+import requests
 import streamlit as st
+import yfinance as yf
+from bs4 import BeautifulSoup
 
-from scraper_engine import (
-    RAW_TO_YF,
-    check_selenium_binaries,
-    get_live_market_events,
-    resolve_yf_symbol,
-    score_financial_sentiment,
-)
-from hierarchy_engine import (
-    build_icicle_figure,
-    build_sankey_figure,
-    build_sunburst_figure,
-    build_treemap_figure,
-    fetch_nse_hierarchy_data,
-    render_accordion_tree,
-    render_card_grid,
-)
+from scraper_engine import RAW_TO_YF, get_live_market_events, score_financial_sentiment
+from hierarchy_engine import build_treemap_figure, fetch_nse_hierarchy_data
 from quant_event_engine import (
-    analyze_event_deeply,
-    plot_kalman_conformal_chart,
-    plot_monte_carlo_fan_chart,
-    plot_walk_forward_chart,
-    run_v4_prediction_engine,
+    analyze_event_deeply, plot_kalman_conformal_chart, plot_monte_carlo_fan_chart,
+    plot_walk_forward_chart, run_v4_prediction_engine,
 )
 
-st.set_page_config(
-    page_title="India Stock Intel v4.0",
-    page_icon="🇮🇳",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-SOFT_PLATINUM_CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-html, body, [class*="css"] { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
-.stApp {
-    background:
-        radial-gradient(circle at 12% 10%, rgba(199, 210, 254, 0.36) 0%, transparent 42%),
-        radial-gradient(circle at 88% 12%, rgba(167, 243, 208, 0.28) 0%, transparent 38%),
-        linear-gradient(155deg, #F8FAFC 0%, #EEF2F7 52%, #E5EBF3 100%);
-    color: #0F172A;
-}
-[data-testid="stSidebar"] {
-    background: rgba(248, 250, 252, 0.80);
-    backdrop-filter: blur(18px);
-    border-right: 1px solid rgba(148, 163, 184, 0.26);
-}
-.glass-card {
-    background: rgba(255, 255, 255, 0.72);
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.88);
-    box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-    border-radius: 16px;
-    padding: 18px 20px;
-    margin-bottom: 14px;
-}
-.glass-mini {
-    background: rgba(255, 255, 255, 0.66);
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(203, 213, 225, 0.55);
-    border-radius: 12px;
-    padding: 10px 12px;
-    margin-bottom: 6px;
-}
-.hero-banner {
-    background: linear-gradient(125deg, rgba(255,255,255,0.85) 0%, rgba(238,242,255,0.78) 100%);
-    backdrop-filter: blur(18px);
-    border: 1px solid rgba(255,255,255,0.95);
-    border-radius: 18px;
-    padding: 20px 24px;
-    box-shadow: 0 10px 34px rgba(15, 23, 42, 0.07);
-    margin-bottom: 16px;
-}
-.pill-bull { background: rgba(16,185,129,0.14); color: #047857; border: 1px solid rgba(16,185,129,0.30); padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
-.pill-bear { background: rgba(244,63,94,0.14); color: #BE123C; border: 1px solid rgba(244,63,94,0.30); padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
-.pill-neutral { background: rgba(100,116,139,0.13); color: #334155; border: 1px solid rgba(100,116,139,0.28); padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
-.pill-indigo { background: rgba(79,70,229,0.12); color: #4338CA; border: 1px solid rgba(79,70,229,0.25); padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
-.stTabs [data-baseweb="tab-list"] { gap: 8px; background: rgba(255,255,255,0.55); padding: 6px; border-radius: 14px; border: 1px solid rgba(203,213,225,0.55); }
-.stTabs [data-baseweb="tab"] { border-radius: 10px; padding: 8px 16px; font-weight: 600; }
-.stTabs [aria-selected="true"] { background: rgba(255,255,255,0.92) !important; box-shadow: 0 2px 10px rgba(15,23,42,0.08); color: #4F46E5 !important; }
-</style>
-"""
-st.markdown(SOFT_PLATINUM_CSS, unsafe_allow_html=True)
+st.set_page_config(page_title="India Financial Intelligence", page_icon="🇮🇳", layout="wide")
+st.markdown("""<style>
+:root{--bg:oklch(0.94 0.028 60);--clay:oklch(0.83 0.11 32);--ink:oklch(0.31 0.05 40);--mut:oklch(0.48 0.04 45);
+--shade:color-mix(in oklch,oklch(0.83 0.11 32) 55%,oklch(0.42 0.12 30));--light:oklch(0.99 0.03 85/.9);--face:color-mix(in oklch,var(--bg) 70%,white);
+--raised:0 16px 28px -12px var(--shade),inset 0 -8px 14px -9px var(--shade),inset 0 10px 14px -7px var(--light)}
+.stApp{background:radial-gradient(90% 70% at 20% 0%,oklch(0.97 0.04 70),transparent 65%),var(--bg);color:var(--ink)}
+[data-testid="stHeader"]{background:transparent}
+[data-testid="stSidebar"]{background:color-mix(in oklch,var(--bg) 92%,var(--clay))}
+h1,h2,h3{color:var(--ink);letter-spacing:-.02em}
+.card,[data-testid="stMetric"]{background:var(--face);border-radius:28px;padding:18px 22px;margin-bottom:16px;box-shadow:var(--raised);color:var(--ink)}
+[data-testid="stSidebar"] [role="radiogroup"],[data-testid="stSidebar"] [data-testid="stRadio"]{width:100%}
+.card a{color:var(--ink);font-weight:700}
+.tag{display:inline-block;background:var(--clay);color:var(--ink);border-radius:99px;padding:2px 12px;font-size:.74rem;font-weight:700;margin-right:8px;box-shadow:inset 0 -4px 8px -5px var(--shade),inset 0 5px 8px -4px var(--light)}
+.muted{color:var(--mut);font-size:.82rem}
+.stButton button{border:0;border-radius:20px;min-height:46px;background:var(--face);color:var(--ink);font-weight:700;box-shadow:var(--raised);transition:translate .3s}
+.stButton button:hover{translate:0 -3px;color:var(--ink)}
+[data-testid="stSidebar"] [role="radiogroup"]{gap:12px}
+[data-testid="stSidebar"] [role="radiogroup"] label{width:100%;min-height:46px;padding:8px 18px;border-radius:20px;background:var(--face);box-shadow:var(--raised);transition:translate .3s}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked){background:var(--clay);translate:6px 0}
+[data-baseweb="tab-list"]{gap:10px;padding:8px 4px 16px}
+[data-baseweb="tab"],[data-testid="stTab"]{border-radius:20px;padding:8px 20px;background:var(--face);box-shadow:var(--raised)}
+[data-baseweb="tab"][aria-selected="true"],[data-testid="stTab"][aria-selected="true"]{background:var(--clay);color:var(--ink)}
+[data-baseweb="tab-highlight"],[data-baseweb="tab-border"]{display:none}
+[data-testid="stPlotlyChart"]{border-radius:28px;overflow:hidden;box-shadow:var(--raised);background:var(--face);margin-bottom:16px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>""", unsafe_allow_html=True)
 
 
-def detect_runtime_env() -> str:
-    if os.environ.get("COLAB_RELEASE_TAG") or "google.colab" in sys.modules:
-        return "Google Colab"
-    if os.path.exists("/mount/src"):
-        return "Streamlit Cloud"
-    return "Local / Custom Container"
+def card(body: str):
+    st.markdown(f"<div class='card'>{body}</div>", unsafe_allow_html=True)
+
+
+def esc(x) -> str:
+    return html.escape(str(x)).replace("$", "&#36;")
+
+
+def chart(fig):
+    fig.update_layout(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#4A2E24"))
+    st.plotly_chart(fig, width="stretch")
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def cached_scrape(enable_sw: bool, enable_maps: bool, use_sel: bool):
-    return get_live_market_events(enable_sw, enable_maps, use_sel)
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def cached_hierarchy(edf: pd.DataFrame):
-    return fetch_nse_hierarchy_data(edf)
+def load_events():
+    df, tel = get_live_market_events(True, True, True)
+    if not df.empty:  # never show the built-in sample headlines as real news
+        df = df[df["fetch_mode"] != "snapshot_fallback"].reset_index(drop=True)
+    return df, tel
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def cached_prediction(symbol: str, horizon: int, n_sims: int, period: str):
-    return run_v4_prediction_engine(symbol=symbol, horizon=horizon, n_sims=n_sims, period=period)
+def google_news(symbol: str):
+    name = symbol.split(".")[0]
+    url = f"https://news.google.com/rss/search?q={quote_plus(name + ' share NSE when:7d')}&hl=en-IN&gl=IN&ceid=IN:en"
+    try:
+        r = requests.get(url, timeout=12)
+        r.raise_for_status()
+        items = BeautifulSoup(r.content, "xml").find_all("item")[:12]
+    except Exception:
+        return []
+    out = []
+    for it in items:
+        title = it.title.get_text() if it.title else ""
+        score, label = score_financial_sentiment(title)
+        out.append({
+            "headline": title, "summary": title, "url": it.link.get_text() if it.link else "",
+            "timestamp_label": it.pubDate.get_text()[:22] if it.pubDate else "",
+            "source": it.source.get_text() if it.source else "Google News",
+            "sentiment_score": score, "sentiment_label": label,
+        })
+    return out
 
 
-if "active_symbol" not in st.session_state:
-    st.session_state["active_symbol"] = "IIFL.NS"
-if "active_event_idx" not in st.session_state:
-    st.session_state["active_event_idx"] = 0
+@st.cache_data(ttl=55, show_spinner=False)
+def bars(symbol: str, period: str, interval: str) -> pd.DataFrame:
+    try:
+        d = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)
+    except Exception:
+        return pd.DataFrame()
+    if d is None or d.empty:
+        return pd.DataFrame()
+    if isinstance(d.columns, pd.MultiIndex):
+        d.columns = d.columns.get_level_values(0)
+    return d.dropna(subset=["Close"])
 
+
+@st.cache_data(ttl=600, show_spinner=False)
+def predict(symbol: str, horizon: int):
+    return run_v4_prediction_engine(symbol=symbol, horizon=horizon, n_sims=1000, period="2y")
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def hierarchy(events: pd.DataFrame):
+    return fetch_nse_hierarchy_data(events)
+
+
+@st.fragment(run_every=60)
+def live_price(symbol: str):
+    daily, intra = bars(symbol, "1mo", "1d"), bars(symbol, "1d", "5m")
+    if len(daily) < 2:
+        st.warning(f"No price data for {symbol}.")
+        return
+    last = float(intra["Close"].iloc[-1] if not intra.empty else daily["Close"].iloc[-1])
+    prev = float(daily["Close"].iloc[-2])
+    today = intra if not intra.empty else daily.tail(1)
+    a, b, c, d = st.columns(4)
+    a.metric("Price", f"₹{last:,.2f}", f"{(last / prev - 1) * 100:+.2f}%")
+    b.metric("Day high", f"₹{today['High'].max():,.2f}")
+    c.metric("Day low", f"₹{today['Low'].min():,.2f}")
+    d.metric("Volume", f"{today['Volume'].sum() / 1e7:,.2f} Cr")
+    if not intra.empty:
+        fig = go.Figure(go.Scatter(x=intra.index, y=intra["Close"], line=dict(color="#C4553A", width=2)))
+        fig.update_layout(height=260, margin=dict(l=8, r=8, t=8, b=8))
+        chart(fig)
+    st.caption(f"Yahoo Finance, may be delayed. Last bar: {today.index[-1]}. Refreshes every 60s.")
+
+
+def news_card(n: dict):
+    link = str(n.get("url", ""))
+    more = f" · <a href='{esc(link)}' target='_blank'>open</a>" if link.startswith("https://") else ""
+    card(f"<span class='tag'>{esc(n['sentiment_label'])}</span><span class='muted'>{esc(n['source'])} · "
+         f"{esc(n['timestamp_label'])}{more}</span><br><b>{esc(n['headline'])}</b>")
+
+
+def analogues(symbol: str):
+    d = bars(symbol, "5y", "1d")
+    if len(d) < 60:
+        st.info("Not enough history.")
+        return
+    r = d["Close"].pct_change()
+    now = float(r.iloc[-1])
+    tol = max(0.005, abs(now) * 0.25)
+    fwd = d["Close"].shift(-5) / d["Close"] - 1
+    past = pd.DataFrame({"Move %": r * 100, "Next 5 days %": fwd * 100})
+    past = past[((r - now).abs() <= tol)].dropna()
+    if past.empty:
+        st.info(f"No past day resembles today's {now:+.2%} move.")
+        return
+    card(f"Days with a move near <b>{now:+.2%}</b>: <b>{len(past)}</b> · rose over next 5 days: "
+         f"<b>{(past['Next 5 days %'] > 0).mean():.0%}</b> · median: <b>{past['Next 5 days %'].median():+.2f}%</b>")
+    past.index = past.index.strftime("%d %b %Y")
+    st.dataframe(past.tail(8).round(2), width="stretch")
+
+
+def scenarios(res: dict):
+    term = res["mc_paths"][:, -1] / res["last_price"] - 1
+    cases = [("Bull: above +2%", term > 0.02), ("Base: within ±2%", np.abs(term) <= 0.02), ("Bear: below -2%", term < -0.02)]
+    for col, (name, mask) in zip(st.columns(3), cases):
+        col.metric(name, f"{mask.mean():.0%}")
+    st.caption(f"Share of 1,000 simulated paths over {res['horizon']} trading days. A model output, not a forecast guarantee.")
+
+
+events, telemetry = load_events()
+symbols = sorted(set(RAW_TO_YF.values()) | set(events["yf_symbol"] if not events.empty else []) - {"^NSEI"})
+
+
+def open_stock(sym: str):
+    st.session_state.update(sym=sym, page="Stock")
+
+
+st.session_state.setdefault("sym", "RELIANCE.NS")
 with st.sidebar:
-    st.markdown("### 🇮🇳 India Stock Intel v4.0")
-    st.caption(f"Runtime: **{detect_runtime_env()}**")
-    enable_sw = st.checkbox("StockWatch India (Live Filings)", value=True)
-    enable_maps = st.checkbox("Mirae Asset MAPS (Market Wire)", value=True)
-    use_sel = st.checkbox("Chromium Selenium Fallback", value=True)
-    if st.button("Force Live Scrape & Cache Clear", use_container_width=True):
+    st.markdown("### India Financial\n<span class='muted'>INTELLIGENCE ENGINE</span>", unsafe_allow_html=True)
+    page = st.radio("Menu", ["Dashboard", "Stock", "Events", "Sectors"], key="page")
+    if st.button("Refresh data", width="stretch"):
         st.cache_data.clear()
         st.rerun()
-    st.divider()
-    st.markdown("#### v4.0 Quant Parameters")
-    horizon = st.select_slider("Forecast Horizon (Trading Days)", options=[1, 3, 5, 10, 15, 20], value=5)
-    period = st.selectbox("Historical Training Window", options=["1y", "2y", "3y"], index=1)
-    n_sims = st.slider("Student-t Monte Carlo Paths", min_value=500, max_value=2000, value=1000, step=250)
-    hier_metric = st.selectbox("Hierarchy Color Metric", options=["ret_1d", "ret_5d", "ret_20d", "avg_sentiment"], index=0)
-    st.divider()
-    bins = check_selenium_binaries()
-    st.caption(f"Chromium: `{'Ready' if bins['chrome'] else 'Not found'}`")
-    st.caption(f"Driver: `{'Ready' if bins['chromedriver'] else 'Not found'}`")
+    with st.expander("Feed status"):
+        st.write(telemetry)
 
-with st.spinner("Ingesting StockWatch India & Mirae Asset MAPS feeds..."):
-    events_df, telemetry = cached_scrape(enable_sw, enable_maps, use_sel)
+if page == "Dashboard":
+    st.title("Dashboard")
+    nifty = bars("^NSEI", "1mo", "1d")
+    vix = bars("^INDIAVIX", "1mo", "1d")
+    for col, (name, d) in zip(st.columns(2), [("NIFTY 50", nifty), ("INDIA VIX", vix)]):
+        if len(d) > 1:
+            col.metric(name, f"{d['Close'].iloc[-1]:,.2f}", f"{(d['Close'].iloc[-1] / d['Close'].iloc[-2] - 1) * 100:+.2f}%")
+    st.subheader("Latest events")
+    if events.empty:
+        st.info("The filing feeds returned nothing. Open a stock to see its Google News.")
+    for i, row in events.head(8).iterrows():
+        news_card(row.to_dict())
+        st.button(f"Open {row['yf_symbol']}", key=f"d{i}", on_click=open_stock, args=(row["yf_symbol"],))
 
-dynamic_syms = sorted(set(
-    [s for s in events_df["yf_symbol"].tolist() if s and s != "^NSEI"] if not events_df.empty else []
-) | set(RAW_TO_YF.values()))
+elif page == "Stock":
+    pick, typed = st.columns(2)
+    options = sorted(set(symbols) | {st.session_state["sym"]})
+    pick.selectbox("Stock", options, key="sym")
+    custom = typed.text_input("Or type any ticker (e.g. SBIN.NS)").strip().upper()
+    sym = custom or st.session_state["sym"]
+    st.title(sym.split(".")[0])
+    live_price(sym)
 
-with st.sidebar:
-    st.divider()
-    default_idx = dynamic_syms.index(st.session_state["active_symbol"]) if st.session_state["active_symbol"] in dynamic_syms else 0
-    chosen = st.selectbox("Active NSE/BSE Ticker", options=dynamic_syms, index=default_idx)
-    custom_sym = st.text_input("Or Custom Ticker (e.g. RELIANCE.NS)", value="")
-    st.session_state["active_symbol"] = custom_sym.strip().upper() if custom_sym.strip() else chosen
+    news = events[events["yf_symbol"] == sym].to_dict("records") if not events.empty else []
+    news += google_news(sym)
+    t_news, t_an, t_hist, t_fc = st.tabs(["News", "Event analysis", "Historical", "Forecast"])
+    with t_news:
+        if not news:
+            st.info("No news found.")
+        for n in news:
+            news_card(n)
+    with t_fc:
+        horizon = st.select_slider("Trading days ahead", [1, 3, 5, 10, 20], value=5)
+        with st.spinner("Running model..."):
+            res = predict(sym, horizon)
+        if res.get("ok"):
+            wf = res["wf_metrics"]
+            a, b, c, d = st.columns(4)
+            a.metric("Model target", f"₹{res['target_price']:,.2f}", f"{res['pred_ret_pct']:+.2f}%")
+            b.metric("90% range", f"₹{res['conformal_low']:,.0f} - ₹{res['conformal_high']:,.0f}")
+            c.metric("Past direction accuracy", f"{wf['directional_accuracy']}%")
+            d.metric("Past range coverage", f"{wf['conformal_90_coverage']}%")
+            st.subheader("Scenarios")
+            scenarios(res)
+            chart(plot_kalman_conformal_chart(res))
+            chart(plot_monte_carlo_fan_chart(res))
+            chart(plot_walk_forward_chart(res))
+        else:
+            st.error(res.get("error", "Prediction failed."))
+    with t_an:
+        if not news:
+            st.info("No event to analyse.")
+        else:
+            i = st.selectbox("Event", range(len(news)), format_func=lambda x: news[x]["headline"][:90])
+            ev = {"company": sym.split(".")[0], "yf_symbol": sym, "category": "Market Update", "sector": "NSE", **news[i]}
+            an = analyze_event_deeply(ev, res)
+            card(f"<span class='tag'>{esc(ev['sentiment_label'])}</span><h3>{esc(ev['headline'])}</h3>{esc(ev['summary'])}")
 
-active_sym = st.session_state["active_symbol"]
+            def block(title, items):
+                st.caption(title)
+                card("<br>".join(f"• {esc(x)}" for x in items))
 
-st.markdown(
-    f"<div class='hero-banner'>"
-    f"<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;'>"
-    f"<div><span class='pill-indigo'>SOFT-PLATINUM NEO-GLASS · QUANT v4.0</span>"
-    f"<h2 style='margin:6px 0 2px 0;color:#0F172A;'>India Stock Intel — Live Event, NSE Hierarchy & Conformal Quant</h2>"
-    f"<span style='color:#475569;font-size:0.92rem;'>Dual-Source Filings (StockWatch + Mirae Asset MAPS) · Kalman + 40-Feature Ensemble + Split Conformal 90% + Student-t CVaR</span></div>"
-    f"<div style='text-align:right;font-size:0.82rem;color:#334155;'>"
-    f"<b>StockWatch:</b> {telemetry.get('StockWatch')}<br/>"
-    f"<b>MAPS:</b> {telemetry.get('Mirae Asset MAPS')}<br/>"
-    f"<b>Focus:</b> <code>{active_sym}</code></div></div></div>",
-    unsafe_allow_html=True,
-)
+            block("REPORTED BY SOURCE (not independently verified)", an["verified_facts"])
+            block("ENTITIES", [f"{k}: {v}" for k, v in an["entities"].items()])
+            block("TRANSMISSION CHAIN (rule-based hypothesis)", an["transmission_chain"])
+            block(f"CONTRADICTIONS: {an['contradiction_stance']} ({an['contradiction_score']}/100)", an["contradictions"])
+            block("UNKNOWNS", an["risks_unknowns"])
+    with t_hist:
+        analogues(sym)
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "Live Intelligence Feed",
-    "NSE Hierarchy (6 Views)",
-    "v4.0 Prediction Engine",
-    "Event Analysis & Contradictions",
-    "Colab & Runtime Diagnostics",
-])
+elif page == "Events":
+    st.title("Events")
+    query = st.text_input("Search")
+    if events.empty:
+        st.info("The filing feeds returned nothing.")
+    for i, row in events.iterrows():
+        if query.lower() in f"{row['headline']} {row['ticker_raw']}".lower():
+            news_card(row.to_dict())
+            st.button(f"Analyse {row['yf_symbol']}", key=f"e{i}", on_click=open_stock, args=(row["yf_symbol"],))
 
-with tab1:
-    if events_df.empty:
-        st.warning("No events returned from enabled sources.")
-    else:
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Total Live Events", len(events_df))
-        c2.metric("StockWatch Filings", int((events_df["source"] == "StockWatch").sum()))
-        c3.metric("MAPS Market Wire", int((events_df["source"] == "Mirae Asset MAPS").sum()))
-        avg_s = float(events_df["sentiment_score"].mean())
-        c4.metric("Net Wire Sentiment", f"{avg_s:+.2f}", "Bullish" if avg_s > 0.08 else "Bearish" if avg_s < -0.08 else "Balanced")
-
-        fc1, fc2, fc3 = st.columns([2, 1, 1])
-        q_txt = fc1.text_input("Filter by company, ticker, or keyword", "")
-        src_flt = fc2.multiselect("Source", options=events_df["source"].unique().tolist(), default=events_df["source"].unique().tolist())
-        sent_flt = fc3.multiselect("Sentiment", options=["Bullish", "Neutral", "Bearish"], default=["Bullish", "Neutral", "Bearish"])
-
-        fdf = events_df[events_df["source"].isin(src_flt) & events_df["sentiment_label"].isin(sent_flt)].copy()
-        if q_txt.strip():
-            m = fdf["headline"].str.contains(q_txt, case=False, na=False) | fdf["ticker_raw"].str.contains(q_txt, case=False, na=False) | fdf["summary"].str.contains(q_txt, case=False, na=False)
-            fdf = fdf[m]
-
-        for idx, row in fdf.reset_index(drop=True).iterrows():
-            pill = "pill-bull" if row["sentiment_label"] == "Bullish" else "pill-bear" if row["sentiment_label"] == "Bearish" else "pill-neutral"
-            ltp_badge = f"<span class='pill-indigo'>{row['ltp_text']}</span>" if row.get("ltp_text") else ""
-            st.markdown(
-                f"<div class='glass-card'>"
-                f"<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;'>"
-                f"<div><span class='pill-indigo'>{row['source']}</span> <span class='pill-neutral'>{row['category']}</span> {ltp_badge} "
-                f"<b style='margin-left:6px;color:#0F172A;'>{row['ticker_raw']}</b> · <span style='color:#64748B;font-size:0.84rem;'>{row['timestamp_label']}</span></div>"
-                f"<span class='{pill}'>{row['sentiment_label']} ({row['sentiment_score']:+.2f})</span></div>"
-                f"<h4 style='margin:8px 0 4px 0;color:#0F172A;'>{row['headline']}</h4>"
-                f"<p style='margin:0;color:#334155;font-size:0.92rem;line-height:1.48;'>{row['summary']}</p></div>",
-                unsafe_allow_html=True,
-            )
-            if st.button(f"Load {row['yf_symbol']} into Quant & Event Lab", key=f"ev_btn_{idx}"):
-                st.session_state["active_symbol"] = row["yf_symbol"]
-                orig_idx = events_df.index[events_df["headline"] == row["headline"]].tolist()
-                if orig_idx:
-                    st.session_state["active_event_idx"] = orig_idx[0]
-                st.success(f"Loaded {row['yf_symbol']} & event into Tabs 3 & 4!")
-
-with tab2:
-    with st.spinner("Building yfinance NSE Hierarchy & Sector Liquidity Metrics..."):
-        hier_df = cached_hierarchy(events_df)
-    st.markdown("<div class='glass-card'><b>6 Synchronized NSE Hierarchy Views</b> — Macro -> Sector -> Industry -> Ticker (.NS/.BO), enriched with live <code>yfinance</code> returns, 20D volatility, turnover weight, and StockWatch/MAPS news overlay.</div>", unsafe_allow_html=True)
-    view_mode = st.radio(
-        "Select Hierarchy View",
-        ["1. Accordion Tree", "2. Plotly Sankey", "3. Sunburst", "4. Treemap", "5. Icicle", "6. Neo-Glass Card Grid"],
-        horizontal=True,
-    )
-    picked_sym = None
-    if view_mode == "1. Accordion Tree":
-        picked_sym = render_accordion_tree(hier_df, events_df)
-    elif view_mode == "2. Plotly Sankey":
-        st.plotly_chart(build_sankey_figure(hier_df, color_metric=hier_metric), use_container_width=True)
-    elif view_mode == "3. Sunburst":
-        st.plotly_chart(build_sunburst_figure(hier_df, color_metric=hier_metric), use_container_width=True)
-    elif view_mode == "4. Treemap":
-        st.plotly_chart(build_treemap_figure(hier_df, color_metric=hier_metric), use_container_width=True)
-    elif view_mode == "5. Icicle":
-        st.plotly_chart(build_icicle_figure(hier_df, color_metric=hier_metric), use_container_width=True)
-    else:
-        picked_sym = render_card_grid(hier_df, events_df)
-    if picked_sym:
-        st.session_state["active_symbol"] = picked_sym
-        st.success(f"Selected **{picked_sym}** for Tab 3 & Tab 4.")
-
-with tab3:
-    with st.spinner(f"Running v4.0 Prediction Engine on {active_sym} ({horizon}D horizon)..."):
-        pred_res = cached_prediction(active_sym, horizon, n_sims, period)
-    if not pred_res.get("ok"):
-        st.error(pred_res.get("error", "Prediction error."))
-    else:
-        reg, wf = pred_res["regime"], pred_res["wf_metrics"]
-        k1, k2, k3, k4, k5, k6 = st.columns(6)
-        k1.metric("Last Price", f"₹{pred_res['last_price']:,.2f}", f"{pred_res['market_snapshot']['ret_1d']:+.2f}% 1D")
-        k2.metric(f"{horizon}D Forecast", f"₹{pred_res['target_price']:,.2f}", f"{pred_res['pred_ret_pct']:+.2f}%")
-        k3.metric("Conformal 90% Band", f"₹{pred_res['conformal_low']:,.0f}-₹{pred_res['conformal_high']:,.0f}", f"Cov {wf['conformal_90_coverage']:.0f}%")
-        k4.metric("^INDIAVIX Regime", f"{reg['vix_now']}", reg["regime_label"].split(" (")[0])
-        k5.metric("MC CVaR 5%", f"₹{pred_res['mc_cvar_5_price']:,.1f}", f"{pred_res['mc_cvar_5_pct']:+.2f}% (df={pred_res['mc_t_df']})")
-        k6.metric("WF Hit Rate", f"{wf['directional_accuracy']:.1f}%", f"Sharpe {wf['sharpe']:+.2f}")
-
-        st.plotly_chart(plot_kalman_conformal_chart(pred_res), use_container_width=True)
-        st.plotly_chart(plot_monte_carlo_fan_chart(pred_res), use_container_width=True)
-
-        col_wf, col_fi = st.columns([1.45, 1.0])
-        with col_wf:
-            st.plotly_chart(plot_walk_forward_chart(pred_res), use_container_width=True)
-            st.markdown(
-                f"<div class='glass-card'><b>Walk-Forward OOS Telemetry ({pred_res['n_features']} Features)</b><br/>"
-                f"Directional Hit Rate: <b>{wf['directional_accuracy']}%</b> · MAE: <b>{wf['mae_pct']}%</b> · "
-                f"RMSE: <b>{wf['rmse_pct']}%</b> · IC: <b>{wf['ic']}</b> · "
-                f"Empirical 90% Coverage: <b>{wf['conformal_90_coverage']}%</b> · OOS Sharpe: <b>{wf['sharpe']}</b></div>",
-                unsafe_allow_html=True,
-            )
-        with col_fi:
-            st.markdown("#### Top Ensemble Drivers")
-            st.dataframe(pred_res["top_features"], use_container_width=True, hide_index=True, height=360)
-
-with tab4:
-    st.markdown("#### Select Live Event or Enter Custom Corporate Catalyst")
-    use_custom = st.checkbox("Analyze Custom Headline / Ticker", value=False)
-    if use_custom or events_df.empty:
-        cc1, cc2 = st.columns([1, 3])
-        c_tick = cc1.text_input("Ticker", active_sym.replace(".NS", ""))
-        c_cat = cc1.selectbox("Category", ["Order Win", "Tax & Penalty", "Merger", "Brokerage Call", "Loan & Debt"])
-        c_head = cc2.text_input("Headline", f"{c_tick} wins ₹450 Cr infrastructure contract")
-        c_sum = cc2.text_area("Filing / News Summary", f"{c_tick} announced receipt of LoI worth ₹450 Cr executable over 18 months.")
-        sc, lb = score_financial_sentiment(c_head, c_sum, c_cat)
-        sel_event = {
-            "source": "Custom Input", "ticker_raw": c_tick, "yf_symbol": resolve_yf_symbol(c_tick, c_head),
-            "company": c_tick, "sector": "Custom", "category": c_cat, "timestamp_label": "Manual",
-            "headline": c_head, "summary": c_sum, "sentiment_score": sc, "sentiment_label": lb, "provenance": "Analyst Custom Scenario",
-        }
-    else:
-        options = [f"[{r['source']}] {r['ticker_raw']} — {r['headline'][:78]}" for _, r in events_df.iterrows()]
-        def_i = min(st.session_state["active_event_idx"], len(options) - 1)
-        picked_i = st.selectbox("Live Event", range(len(options)), index=def_i, format_func=lambda x: options[x])
-        sel_event = events_df.iloc[picked_i].to_dict()
-
-    ev_sym = sel_event.get("yf_symbol", active_sym)
-    with st.spinner(f"Cross-checking event against {ev_sym} live tape & v4.0 quant forecast..."):
-        ev_pred = cached_prediction(ev_sym, horizon, n_sims, period)
-        analysis = analyze_event_deeply(sel_event, ev_pred)
-
-    st.markdown(
-        f"<div class='glass-card'><span class='pill-indigo'>{sel_event['source']}</span> <span class='pill-neutral'>{sel_event['category']}</span>"
-        f"<h3 style='margin:8px 0 4px 0;'>{sel_event['headline']}</h3><p style='margin:0;color:#334155;'>{sel_event['summary']}</p></div>",
-        unsafe_allow_html=True,
-    )
-    p1, p2 = st.columns(2)
-    with p1:
-        st.markdown("<div class='glass-card'><b>1. Verified Facts & Provenance</b><ul>" + "".join(f"<li>{x}</li>" for x in analysis["verified_facts"]) + "</ul></div>", unsafe_allow_html=True)
-        st.markdown("<div class='glass-card'><b>3. 1st / 2nd / 3rd-Order Transmission Chain</b><ul>" + "".join(f"<li>{x}</li>" for x in analysis["transmission_chain"]) + "</ul></div>", unsafe_allow_html=True)
-    with p2:
-        ent_html = "".join(f"<li><b>{k}:</b> {v}</li>" for k, v in analysis["entities"].items())
-        st.markdown(f"<div class='glass-card'><b>2. Extracted Entities</b><ul>{ent_html}</ul></div>", unsafe_allow_html=True)
-        c_clr = "#E11D48" if analysis["contradiction_score"] >= 60 else "#D97706" if analysis["contradiction_score"] >= 30 else "#059669"
-        c_bullets = "".join(f"<li>{x}</li>" for x in analysis["contradictions"])
-        st.markdown(
-            f"<div class='glass-card'><b>4. Contradiction Engine</b> — "
-            f"<span style='color:{c_clr};font-weight:800;'>{analysis['contradiction_stance']} ({analysis['contradiction_score']}/100)</span><ul>{c_bullets}</ul></div>",
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("#### 5. Bull / Base / Bear Scenario Matrix")
-    st.dataframe(analysis["scenarios"], use_container_width=True, hide_index=True)
-    st.markdown("<div class='glass-card'><b>6. Risk & Unknowns Diligence Checklist</b><ul>" + "".join(f"<li>{x}</li>" for x in analysis["risks_unknowns"]) + "</ul></div>", unsafe_allow_html=True)
-
-with tab5:
-    st.markdown("#### Runtime & Selenium Headless Chromium Telemetry")
-    st.json({
-        "environment": detect_runtime_env(),
-        "python": sys.version.split()[0],
-        "chromium_binary": bins["chrome"],
-        "chromedriver_binary": bins["chromedriver"],
-        "scrape_telemetry": telemetry,
-        "active_symbol": active_sym,
-    })
-    st.markdown("#### 1-Cell Google Colab Launcher (Zero-Token Cloudflare Tunnel)")
-    st.code(
-        "!apt-get update -qq && apt-get install -y -qq chromium-browser chromium-chromedriver\n"
-        "!pip install -q -r requirements.txt\n"
-        "!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O cloudflared && chmod +x cloudflared\n"
-        "!streamlit run app.py --server.port 8501 --server.headless true &\n"
-        "!./cloudflared tunnel --url http://localhost:8501",
-        language="bash",
-    )
+else:
+    st.title("Sectors")
+    st.caption("Box size = turnover and news weight. Colour = 1-day return.")
+    with st.spinner("Loading sectors..."):
+        chart(build_treemap_figure(hierarchy(events)))
