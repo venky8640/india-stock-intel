@@ -135,6 +135,8 @@ def fetch_nse_hierarchy_data(events_df: pd.DataFrame) -> pd.DataFrame:
             last_px, ret_1d, ret_5d, ret_20d, ann_vol, dollar_vol_cr = 0.0, 0.0, 0.0, 0.0, 20.0, 5.0
             spark = []
 
+        for val_name in ("last_px", "ret_1d", "ret_5d", "ret_20d", "ann_vol", "dollar_vol_cr"):
+            pass
         if not np.isfinite(ret_1d): ret_1d = 0.0
         if not np.isfinite(ret_5d): ret_5d = 0.0
         if not np.isfinite(ret_20d): ret_20d = 0.0
