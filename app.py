@@ -11,6 +11,7 @@ import streamlit as st
 import yfinance as yf
 from bs4 import BeautifulSoup
 
+import live_feed
 from scraper_engine import RAW_TO_YF, get_live_market_events, score_financial_sentiment
 from hierarchy_engine import build_treemap_figure, fetch_nse_hierarchy_data
 from quant_event_engine import (
@@ -20,29 +21,15 @@ from quant_event_engine import (
 
 st.set_page_config(page_title="India Financial Intelligence", page_icon="🇮🇳", layout="wide")
 st.markdown("""<style>
-:root{--bg:oklch(0.94 0.028 60);--clay:oklch(0.83 0.11 32);--ink:oklch(0.31 0.05 40);--mut:oklch(0.48 0.04 45);
---shade:color-mix(in oklch,oklch(0.83 0.11 32) 55%,oklch(0.42 0.12 30));--light:oklch(0.99 0.03 85/.9);--face:color-mix(in oklch,var(--bg) 70%,white);
---raised:0 16px 28px -12px var(--shade),inset 0 -8px 14px -9px var(--shade),inset 0 10px 14px -7px var(--light)}
-.stApp{background:radial-gradient(90% 70% at 20% 0%,oklch(0.97 0.04 70),transparent 65%),var(--bg);color:var(--ink)}
+.stApp,[data-testid="stSidebar"]{background:#0b0d11;color:#e8e6e1}
 [data-testid="stHeader"]{background:transparent}
-[data-testid="stSidebar"]{background:color-mix(in oklch,var(--bg) 92%,var(--clay))}
-h1,h2,h3{color:var(--ink);letter-spacing:-.02em}
-.card,[data-testid="stMetric"]{background:var(--face);border-radius:28px;padding:18px 22px;margin-bottom:16px;box-shadow:var(--raised);color:var(--ink)}
-[data-testid="stSidebar"] [role="radiogroup"],[data-testid="stSidebar"] [data-testid="stRadio"]{width:100%}
-.card a{color:var(--ink);font-weight:700}
-.tag{display:inline-block;background:var(--clay);color:var(--ink);border-radius:99px;padding:2px 12px;font-size:.74rem;font-weight:700;margin-right:8px;box-shadow:inset 0 -4px 8px -5px var(--shade),inset 0 5px 8px -4px var(--light)}
-.muted{color:var(--mut);font-size:.82rem}
-.stButton button{border:0;border-radius:20px;min-height:46px;background:var(--face);color:var(--ink);font-weight:700;box-shadow:var(--raised);transition:translate .3s}
-.stButton button:hover{translate:0 -3px;color:var(--ink)}
-[data-testid="stSidebar"] [role="radiogroup"]{gap:12px}
-[data-testid="stSidebar"] [role="radiogroup"] label{width:100%;min-height:46px;padding:8px 18px;border-radius:20px;background:var(--face);box-shadow:var(--raised);transition:translate .3s}
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked){background:var(--clay);translate:6px 0}
-[data-baseweb="tab-list"]{gap:10px;padding:8px 4px 16px}
-[data-baseweb="tab"],[data-testid="stTab"]{border-radius:20px;padding:8px 20px;background:var(--face);box-shadow:var(--raised)}
-[data-baseweb="tab"][aria-selected="true"],[data-testid="stTab"][aria-selected="true"]{background:var(--clay);color:var(--ink)}
-[data-baseweb="tab-highlight"],[data-baseweb="tab-border"]{display:none}
-[data-testid="stPlotlyChart"]{border-radius:28px;overflow:hidden;box-shadow:var(--raised);background:var(--face);margin-bottom:16px}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+[data-testid="stSidebar"]{border-right:1px solid #23262d}
+h1,h2,h3{color:#f4f1ea}
+.card,[data-testid="stMetric"]{background:#111318;border:1px solid #262a32;border-radius:14px;padding:16px 20px;margin-bottom:12px}
+.card a{color:#f0a020}
+.tag{display:inline-block;border:1px solid #6b5120;background:#251c0c;color:#f0b429;border-radius:8px;padding:1px 10px;font-size:.75rem;font-weight:700;margin-right:8px}
+.muted{color:#8b919c;font-size:.82rem}
+.bull{background:#0c1a15;border-color:#1f4d3a}.base{background:#0b1720;border-color:#1d4560}.bear{background:#1c0f14;border-color:#58252f}
 </style>""", unsafe_allow_html=True)
 
 
@@ -55,7 +42,7 @@ def esc(x) -> str:
 
 
 def chart(fig):
-    fig.update_layout(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#4A2E24"))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#e8e6e1"))
     st.plotly_chart(fig, width="stretch")
 
 
@@ -128,7 +115,7 @@ def live_price(symbol: str):
     c.metric("Day low", f"₹{today['Low'].min():,.2f}")
     d.metric("Volume", f"{today['Volume'].sum() / 1e7:,.2f} Cr")
     if not intra.empty:
-        fig = go.Figure(go.Scatter(x=intra.index, y=intra["Close"], line=dict(color="#C4553A", width=2)))
+        fig = go.Figure(go.Scatter(x=intra.index, y=intra["Close"], line=dict(color="#f0a020", width=2)))
         fig.update_layout(height=260, margin=dict(l=8, r=8, t=8, b=8))
         chart(fig)
     st.caption(f"Yahoo Finance, may be delayed. Last bar: {today.index[-1]}. Refreshes every 60s.")
@@ -137,7 +124,7 @@ def live_price(symbol: str):
 def news_card(n: dict):
     link = str(n.get("url", ""))
     more = f" · <a href='{esc(link)}' target='_blank'>open</a>" if link.startswith("https://") else ""
-    card(f"<span class='tag'>{esc(n['sentiment_label'])}</span><span class='muted'>{esc(n['source'])} · "
+    card(f"<span class='tag'>{esc(str(n.get('yf_symbol','NEWS')).split('.')[0])}</span><span class='tag'>{esc(n['sentiment_label'])}</span><span class='muted'>{esc(n['source'])} · "
          f"{esc(n['timestamp_label'])}{more}</span><br><b>{esc(n['headline'])}</b>")
 
 
@@ -180,7 +167,7 @@ def open_stock(sym: str):
 st.session_state.setdefault("sym", "RELIANCE.NS")
 with st.sidebar:
     st.markdown("### India Financial\n<span class='muted'>INTELLIGENCE ENGINE</span>", unsafe_allow_html=True)
-    page = st.radio("Menu", ["Dashboard", "Stock", "Events", "Sectors"], key="page")
+    page = st.radio("Menu", ["Dashboard", "Live", "Stock", "Events", "Sectors"], key="page")
     if st.button("Refresh data", width="stretch"):
         st.cache_data.clear()
         st.rerun()
@@ -201,6 +188,9 @@ if page == "Dashboard":
         news_card(row.to_dict())
         st.button(f"Open {row['yf_symbol']}", key=f"d{i}", on_click=open_stock, args=(row["yf_symbol"],))
 
+elif page == "Live":
+    live_feed.render()
+
 elif page == "Stock":
     pick, typed = st.columns(2)
     options = sorted(set(symbols) | {st.session_state["sym"]})
@@ -212,7 +202,7 @@ elif page == "Stock":
 
     news = events[events["yf_symbol"] == sym].to_dict("records") if not events.empty else []
     news += google_news(sym)
-    t_news, t_an, t_hist, t_fc = st.tabs(["News", "Event analysis", "Historical", "Forecast"])
+    t_an, t_news, t_hist, t_fc = st.tabs(["Event analysis", "News", "Historical", "Forecast"])
     with t_news:
         if not news:
             st.info("No news found.")
@@ -242,18 +232,33 @@ elif page == "Stock":
         else:
             i = st.selectbox("Event", range(len(news)), format_func=lambda x: news[x]["headline"][:90])
             ev = {"company": sym.split(".")[0], "yf_symbol": sym, "category": "Market Update", "sector": "NSE", **news[i]}
-            an = analyze_event_deeply(ev, res)
-            card(f"<span class='tag'>{esc(ev['sentiment_label'])}</span><h3>{esc(ev['headline'])}</h3>{esc(ev['summary'])}")
+            with st.spinner("Analysing..."):
+                res5 = predict(sym, 5)
+            an = analyze_event_deeply(ev, res5)
+            card(f"<span class='tag'>{esc(ev['sentiment_label'])}</span><span class='tag'>{esc(ev['category'])}</span>"
+                 f"<h3>{esc(ev['headline'])}</h3>{esc(ev['summary'])}")
 
             def block(title, items):
-                st.caption(title)
-                card("<br>".join(f"• {esc(x)}" for x in items))
+                st.subheader(title)
+                for x in items:
+                    card(esc(x))
 
-            block("REPORTED BY SOURCE (not independently verified)", an["verified_facts"])
-            block("ENTITIES", [f"{k}: {v}" for k, v in an["entities"].items()])
-            block("TRANSMISSION CHAIN (rule-based hypothesis)", an["transmission_chain"])
-            block(f"CONTRADICTIONS: {an['contradiction_stance']} ({an['contradiction_score']}/100)", an["contradictions"])
-            block("UNKNOWNS", an["risks_unknowns"])
+            block("Reported by source", an["verified_facts"])
+            block("Entities identified", [f"{k}: {v}" for k, v in an["entities"].items()])
+            block("Economic transmission chain (rule-based hypothesis)", an["transmission_chain"])
+            block(f"Counter-evidence: {an['contradiction_stance']}", an["contradictions"])
+            st.subheader("Scenario analysis, 5 trading days")
+            if res5.get("ok"):
+                term = res5["mc_paths"][:, -1] / res5["last_price"] - 1
+                cases = [("bull", "Bull case", term > 0.02, "Rises more than 2%"),
+                         ("base", "Base case", np.abs(term) <= 0.02, "Stays within 2%"),
+                         ("bear", "Bear case", term < -0.02, "Falls more than 2%")]
+                for col, (cls, name, mask, text) in zip(st.columns(3), cases):
+                    col.markdown(f"<div class='card {cls}'><b>{name}</b><h3>{mask.mean():.0%}</h3>{text}</div>", unsafe_allow_html=True)
+                st.caption("Share of simulated price paths. It is not specific to this event.")
+            else:
+                st.info("No price data, so no scenarios.")
+            block("Unknowns: what we cannot determine", an["risks_unknowns"])
     with t_hist:
         analogues(sym)
 
